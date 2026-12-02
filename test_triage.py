@@ -50,6 +50,21 @@ class TriageTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 triage.use_tool(db,{"team":"billing","status":"assigned","customer":"demo-1"},"refund")
 
+    def test_structured_router_defers_low_confidence(self):
+        with patch.dict(os.environ, {"TRIAGE_MODEL":"test"}), patch.object(
+                triage, "structured_reply", return_value={"team":"billing","confidence":0.5}):
+            row = self.submit("Please check yesterday's payment.")
+        self.assertEqual(row["status"], "review")
+        self.assertFalse(any(e["event"].startswith("tool:") for e in row["audit"]))
+
+    def test_specialist_rejects_out_of_scope_model_output(self):
+        replies = [{"team":"account","confidence":0.98}, {"action":"refund"}]
+        with patch.dict(os.environ, {"TRIAGE_MODEL":"test"}), patch.object(
+                triage, "structured_reply", side_effect=replies):
+            row = self.submit("Please unlock my account.")
+        self.assertEqual(row["status"], "review")
+        self.assertFalse(any(e["event"].startswith("tool:") for e in row["audit"]))
+
     def test_concurrent_retry_and_restart(self):
         uid = self.submit("Please refund my charge")["id"]
         def replay(_):
